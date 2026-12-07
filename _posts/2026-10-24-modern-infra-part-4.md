@@ -189,6 +189,16 @@ Then apply it with `kubectl apply -f nginx/deployment.yaml`. Test if everything 
 
 Great. We've got our target in sight.
 
+## The Problem
+
+In the default configuration, Kubernetes creates a _flat network_. This means there are no network restrictions whatsoever. If nothing permits this (and we're going to da that later in this blog) _every_ pod inside the cluster can reach _every other_ pod in the cluster.
+
+What does this mean for our crown jewel example from above? One might assume, since the applications are in separate namespaces inside Kubernetes, they might be separated. That's only the case on the control plane. From a networking perspective, they are free to contact each other.
+
+This has the funny byproduct that, as an attacker, you can compromise a pod an treat it as any other internal network. You can use nmap to scan the internal range for other services you might reach and attack.
+
+With that out of the way, let's get our hands dirty.
+
 ## The Attack
 
 OK, let's get to the crown jewels. This attack is rather simple, but it leaves a ton of telemetry we can look for in the logs.
@@ -314,3 +324,101 @@ TARGET SPECIFICATION:
   --exclude <host1[,host2][,host3],...>: Exclude hosts/networks  
 [...]
 ```
+
+Since this is a static binary, nmap will fail because it doesn't find the service definitions. Create a file called `nmap-services` under `/tmp/nmap` and either add the [complete list](https://raw.githubusercontent.com/nmap/nmap/refs/heads/master/nmap-services) or simply this line: `printf 'http\t80/tcp\t0.5\n' > /tmp/nmap/nmap-services`. 
+
+From there on, let's scan the subnet for other web-interfaces inside the cluster:
+
+```bash
+www-data@web-dvwa-web-547f7f48bb-cqjzw:/var/www/html/vulnerabilities/exec$ NMAPDIR=/tmp/nmap ./nmap -Pn -p80 10.42.0.0/24                                                                                      
+<xec$ NMAPDIR=/tmp/nmap ./nmap -Pn -p80 10.42.0.0/24                                                   
+                                                                                                       
+Starting Nmap 6.49BETA1 ( http://nmap.org ) at 2026-11-15 13:20 UTC                                    
+Cannot find nmap-payloads. UDP payloads are disabled.                                                  
+Nmap scan report for 10.42.0.0                     
+Host is up.                                        
+PORT   STATE    SERVICE                            
+80/tcp filtered http                               
+                                                                                                       
+Nmap scan report for 10.42.0.1                                                                                                                                                                                 
+Host is up.                                        
+PORT   STATE    SERVICE                                                                                
+80/tcp filtered http                               
+                                                   
+Nmap scan report for 10.42.0.2                     
+Host is up.                                        
+PORT   STATE    SERVICE                                                                                
+80/tcp filtered http
+[...]
+Nmap scan report for 10-42-0-60.crown-jewels.internal.svc.cluster.local (10.42.0.60)                   
+Host is up (0.00042s latency).                     
+PORT   STATE SERVICE                                                                                   
+80/tcp open  http
+[...]
+```
+
+Nice, we found port 80 open on `10-42-0-60.crown-jewels.internal.svc.cluster.local`. Let's see if we can request what it is serving:
+
+```bash
+www-data@web-dvwa-web-547f7f48bb-cqjzw:/var/www/html/vulnerabilities/exec$ curl http://10.42.0.60                                                                                                              
+<w/html/vulnerabilities/exec$ curl http://10.42.0.60                                                                                                                                                           
+  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current                                                                                                                                
+                                 Dload  Upload   Total   Spent    Left  Speed                                                                                                                                  
+100  3094  100  3094    0     0   885k      0 --:--:-- --:--:-- --:--:-- 1007k                                                                                                                                 
+<!doctype html>            
+<html lang="en">   
+<head>              
+    <meta charset="utf-8"> 
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Crown Jewels</title>                                                                        
+    <style>        
+    * { box-sizing: border-box; }                  
+    html, body { height: 100%; margin: 0; }
+    body {
+        display: grid;                                                                                 
+        place-items: center;                                                                           
+        overflow: hidden;                                                                                                                                                                                      
+        font-family: Georgia, "Times New Roman", serif;                                                                                                                                                        
+        color: #f3e7c4;
+        background: radial-gradient(ellipse at center, #2a1f3d 0%, #120c1c 60%, #07050b 100%);
+    }                                    
+                                                   
+    .card {
+        position: relative;
+        text-align: center;
+        padding: 48px 56px;
+        border: 1px solid rgba(212, 175, 55, .35);
+        border-radius: 16px;          
+        background: rgba(20, 14, 30, .6);
+        backdrop-filter: blur(6px);
+        box-shadow: 0 0 60px rgba(212, 175, 55, .15), inset 0 0 30px rgba(212, 175, 55, .05);
+        animation: rise 1.2s ease-out both;
+    }       
+                                                                                                       
+    .crown {                      
+        font-size: 64px;                        
+        display: inline-block;
+        animation: float 4s ease-in-out infinite; 
+        filter: drop-shadow(0 0 18px rgba(255, 215, 0, .55));
+    }
+[...]
+```
+
+We got access to the crown jewels. How nice.
+
+## Detecting the Attack
+
+Now, this is a rather simple attack chain but it touches a lot of detection points:
+
+- a lot of binaries are run that should not be run
+- a lot of network traffic that should not be trafficking
+
+> Hint: From my current experience regarding pentests and Red Teams where I got inside a Kubernetes cluster, _noone_ detected this simple attack chain. The Control Plane logs are sometimes looked at, what's happening inside the cluster is usually a complete blackbox.
+
+Let's start by simply detecting these attacks in HyperDX first. In the next part of the series I am going to automate this.
+
+### Detecting Unusual Program Executions
+
+
+
+## Hardening the Cluster
